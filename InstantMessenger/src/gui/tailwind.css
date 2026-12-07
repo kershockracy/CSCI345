@@ -1,0 +1,128 @@
+.root {
+    -fx-font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    -fx-font-size: 14px;
+    -fx-background-color: #f3f4f6;
+}
+
+.bg-white     { -fx-background-color: #ffffff; }
+.bg-gray-50   { -fx-background-color: #f9fafb; }
+.bg-gray-100  { -fx-background-color: #f3f4f6; }
+.bg-gray-400  { -fx-background-color: #9ca3af; }
+.bg-slate-900 { -fx-background-color: #0f172a; }
+.bg-blue-600  { -fx-background-color: #2563eb; }
+.bg-green-500 { -fx-background-color: #22c55e; }
+
+.text-white     { -fx-text-fill: #ffffff; }
+.text-gray-400  { -fx-text-fill: #9ca3af; }
+.text-gray-500  { -fx-text-fill: #6b7280; }
+.text-gray-900  { -fx-text-fill: #111827; }
+.text-slate-300 { -fx-text-fill: #cbd5e1; }
+.text-slate-400 { -fx-text-fill: #94a3b8; }
+.text-green-600 { -fx-text-fill: #16a34a; }
+
+.text-xs   { -fx-font-size: 12px; }
+.text-sm   { -fx-font-size: 14px; }
+.text-base { -fx-font-size: 16px; }
+.text-lg   { -fx-font-size: 18px; }
+.text-xl   { -fx-font-size: 20px; }
+
+.font-medium   { -fx-font-weight: 500; }
+.font-semibold { -fx-font-weight: 600; }
+.font-bold     { -fx-font-weight: bold; }
+
+.p-2 { -fx-padding: 8; }
+.p-3 { -fx-padding: 12; }
+.p-4 { -fx-padding: 16; }
+.p-6 { -fx-padding: 24; }
+
+.border-b { -fx-border-color: transparent transparent #e5e7eb transparent; -fx-border-width: 0 0 1 0; }
+.border-t { -fx-border-color: #e5e7eb transparent transparent transparent; -fx-border-width: 1 0 0 0; }
+.border-b-slate { -fx-border-color: transparent transparent #1e293b transparent; -fx-border-width: 0 0 1 0; }
+
+.rounded-lg   { -fx-background-radius: 8;   -fx-border-radius: 8; }
+.rounded-xl   { -fx-background-radius: 12;  -fx-border-radius: 12; }
+.rounded-full { -fx-background-radius: 999; -fx-border-radius: 999; }
+
+.btn {
+    -fx-background-color: #2563eb;
+    -fx-text-fill: #ffffff;
+    -fx-font-weight: 600;
+    -fx-background-radius: 8;
+    -fx-padding: 8 18;
+    -fx-cursor: hand;
+}
+.btn:hover   { -fx-background-color: #1d4ed8; }
+.btn:pressed { -fx-background-color: #1e40af; }
+
+.input {
+    -fx-background-color: #f9fafb;
+    -fx-background-insets: 0;
+    -fx-background-radius: 8;
+    -fx-border-color: #d1d5db;
+    -fx-border-radius: 8;
+    -fx-padding: 8 12;
+    -fx-prompt-text-fill: #9ca3af;
+}
+.input:focused {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #3b82f6;
+}
+
+.dot {
+    -fx-min-width: 10; -fx-pref-width: 10; -fx-max-width: 10;
+    -fx-min-height: 10; -fx-pref-height: 10; -fx-max-height: 10;
+    -fx-background-radius: 5;
+}
+
+.contact-row {
+    -fx-padding: 10 12;
+    -fx-background-radius: 8;
+    -fx-cursor: hand;
+}
+.contact-row:hover  { -fx-background-color: #1e293b; }
+.contact-row.active { -fx-background-color: #334155; }
+
+.badge {
+    -fx-background-color: #2563eb;
+    -fx-text-fill: #ffffff;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-background-radius: 999;
+    -fx-padding: 1 7;
+}
+
+.bubble-out {
+    -fx-background-color: #2563eb;
+    -fx-text-fill: #ffffff;
+    -fx-background-radius: 16 16 4 16;
+    -fx-padding: 8 12;
+}
+.bubble-in {
+    -fx-background-color: #ffffff;
+    -fx-text-fill: #111827;
+    -fx-background-radius: 16 16 16 4;
+    -fx-border-color: #e5e7eb;
+    -fx-border-radius: 16 16 16 4;
+    -fx-padding: 8 12;
+}
+
+.notice {
+    -fx-background-color: #e5e7eb;
+    -fx-text-fill: #4b5563;
+    -fx-font-size: 12px;
+    -fx-background-radius: 999;
+    -fx-padding: 3 10;
+}
+
+.banner-error {
+    -fx-background-color: #fef2f2;
+    -fx-text-fill: #b91c1c;
+    -fx-padding: 8 16;
+}
+
+.clear-scroll, .clear-scroll > .viewport {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}
