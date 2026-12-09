@@ -1,0 +1,20 @@
+# Ignore Matthew's project
+[Ii]nstant[Mm]essenger2/
+
+# Ignore Tyler's project
+[Ii]nstant[Mm]essenger3/
+
+# Ignore compiled Java files
+*.class
+
+# Ignore Mac system files
+.DS_Store
+
+# Ignore Matthew's entire project
+/Version2_Instant_Messenger/
+
+# Ignore Tyler's entire project
+/Version3_Instant_Messenger/
+
+# Ignore the archive ZIP
+/Archive.zip
