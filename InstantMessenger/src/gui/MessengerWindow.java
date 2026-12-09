@@ -2,19 +2,27 @@ package gui;
 
 import static gui.Tw.tw;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
+import gui.ChatConnection.FileOffer;
 import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
+import javafx.animation.PauseTransition;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -25,21 +33,32 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.shape.SVGPath;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 
 public class MessengerWindow {
 
-    private record ChatLine(String from, String text, LocalTime time, boolean notice) {
+    private enum Kind { TEXT, NOTICE, FILE_SENT, FILE_OFFER }
+
+    private record ChatLine(Kind kind, String from, String text, LocalTime time, FileOffer offer, long size, Path path) {
     }
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("h:mm a");
     private static final Duration POLL_INTERVAL = Duration.seconds(3);
+    private static final Duration OFFER_TIMEOUT = Duration.minutes(2);
+    private static final String PAPERCLIP = "M18.375 12.739 L10.682 20.432 A4.5 4.5 0 0 1 4.318 14.068 "
+            + "L15.258 3.128 A3 3 0 1 1 19.5 7.372 L8.552 18.32 "
+            + "M14.26 8.369 L6.45 16.179 A1.5 1.5 0 0 0 8.562 18.301 L16.372 10.491";
+    private static final String DOCUMENT = "M6 2 H14 L20 8 V22 H6 Z M14 2 V8 H20";
 
     private final ChatConnection connection;
     private final String me;
@@ -48,8 +67,12 @@ public class MessengerWindow {
     private final Set<String> online = new HashSet<>();
     private final Map<String, List<ChatLine>> history = new HashMap<>();
     private final Map<String, Integer> unread = new HashMap<>();
+    private final Map<String, String> offerStatus = new HashMap<>();
+    private final Map<String, Path> receivedFiles = new HashMap<>();
+    private final Map<ChatLine, Node> previews = new IdentityHashMap<>();
     private String selected;
     private boolean connected = true;
+    private Stage stage;
 
     private final VBox contactList = new VBox(4);
     private final Region meDot = dot(true);
@@ -60,6 +83,7 @@ public class MessengerWindow {
     private final VBox messages = tw(new VBox(10), "p-6");
     private final ScrollPane messageScroll = tw(new ScrollPane(messages), "clear-scroll");
     private final TextField input = tw(new TextField(), "input");
+    private final Button attachButton = tw(new Button(), "btn-icon");
     private final Button sendButton = tw(new Button("Send"), "btn");
     private final Label banner = tw(new Label("Disconnected from server."), "banner-error");
     private final Timeline poll;
@@ -72,6 +96,7 @@ public class MessengerWindow {
     }
 
     public void show(Stage stage) {
+        this.stage = stage;
         BorderPane root = new BorderPane(buildChatPane());
         root.setLeft(buildSidebar());
 
@@ -79,12 +104,11 @@ public class MessengerWindow {
         scene.getStylesheets().add(getClass().getResource("tailwind.css").toExternalForm());
 
         stage.setTitle("Messenger - " + me);
-        stage.setMinWidth(720);
-        stage.setMinHeight(480);
         stage.setScene(scene);
         stage.setOnHidden(e -> {
             poll.stop();
             connection.close();
+            MediaPreview.stopAll();
         });
         stage.show();
 
@@ -92,9 +116,27 @@ public class MessengerWindow {
         refreshChatHeader();
         showConversation();
 
-        connection.listen(
-                line -> Platform.runLater(() -> handle(ServerMessage.parse(line))),
-                () -> Platform.runLater(this::onDisconnected));
+        connection.listen(new ChatConnection.Listener() {
+            @Override
+            public void onMessage(String message) {
+                Platform.runLater(() -> handle(ServerMessage.parse(message)));
+            }
+
+            @Override
+            public void onFileOffer(FileOffer offer) {
+                Platform.runLater(() -> receiveOffer(offer));
+            }
+
+            @Override
+            public void onFileReceived(FileOffer offer, Path savedTo, boolean verified) {
+                Platform.runLater(() -> fileReceived(offer, savedTo, verified));
+            }
+
+            @Override
+            public void onClosed() {
+                Platform.runLater(MessengerWindow.this::onDisconnected);
+            }
+        });
         connection.requestUsers();
         poll.play();
     }
@@ -128,10 +170,16 @@ public class MessengerWindow {
         messageScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         messages.heightProperty().addListener((obs, oldH, newH) -> messageScroll.setVvalue(1.0));
 
+        attachButton.setGraphic(icon(PAPERCLIP, "icon"));
+        attachButton.setTooltip(new Tooltip("Send a file"));
+        attachButton.setOnAction(e -> chooseFileToSend());
+        attachButton.disableProperty().bind(input.disabledProperty());
+
         input.setOnAction(e -> sendMessage());
         sendButton.setOnAction(e -> sendMessage());
         sendButton.disableProperty().bind(input.disabledProperty());
-        HBox composer = tw(new HBox(10, input, sendButton), "bg-white border-t p-3");
+        HBox composer = tw(new HBox(8, attachButton, input, sendButton), "bg-white border-t p-3");
+        composer.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(input, Priority.ALWAYS);
 
         banner.setMaxWidth(Double.MAX_VALUE);
@@ -150,24 +198,41 @@ public class MessengerWindow {
                 online.addAll(msg.users());
                 online.remove(me);
                 contacts.addAll(online);
-                refreshContacts();
-                refreshChatHeader();
             }
+            case ONLINE -> {
+                if (!msg.sender().equals(me)) {
+                    online.add(msg.sender());
+                    contacts.add(msg.sender());
+                }
+            }
+            case OFFLINE -> online.remove(msg.sender());
             case CHAT -> {
                 contacts.add(msg.sender());
                 online.add(msg.sender());
-                addLine(msg.sender(), new ChatLine(msg.sender(), msg.text(), LocalTime.now(), false));
-                refreshContacts();
-                refreshChatHeader();
+                addLine(msg.sender(), new ChatLine(Kind.TEXT, msg.sender(), msg.text(), LocalTime.now(), null, 0, null));
             }
             case SENT -> {
+                return;
             }
             case SYSTEM -> {
-                if (selected != null) {
-                    addLine(selected, new ChatLine(null, msg.text(), LocalTime.now(), true));
+                String target = conversationFor(msg.text());
+                if (target != null) {
+                    addLine(target, notice(msg.text()));
                 }
+                return;
             }
         }
+        refreshContacts();
+        refreshChatHeader();
+    }
+
+    private String conversationFor(String text) {
+        for (String contact : contacts) {
+            if (Pattern.compile("\\b" + Pattern.quote(contact) + "\\b").matcher(text).find()) {
+                return contact;
+            }
+        }
+        return selected;
     }
 
     private void sendMessage() {
@@ -176,16 +241,109 @@ public class MessengerWindow {
             return;
         }
         connection.send(selected, text);
-        addLine(selected, new ChatLine(me, text, LocalTime.now(), false));
+        addLine(selected, new ChatLine(Kind.TEXT, me, text, LocalTime.now(), null, 0, null));
         input.clear();
+    }
+
+    private void chooseFileToSend() {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Send a file to " + selected);
+        File file = chooser.showOpenDialog(stage);
+        if (file != null) {
+            sendFile(file.toPath());
+        }
+    }
+
+    void sendFile(Path file) {
+        String to = selected;
+        if (to == null || input.isDisabled()) {
+            return;
+        }
+        String name = file.getFileName().toString();
+        long size;
+        try {
+            size = Files.size(file);
+        } catch (IOException e) {
+            addLine(to, notice("Couldn't read " + name + "."));
+            return;
+        }
+        if (size > ChatConnection.MAX_FILE_SIZE) {
+            addLine(to, notice(name + " is too large. The limit is 1 GB."));
+            return;
+        }
+        addLine(to, new ChatLine(Kind.FILE_SENT, me, name, LocalTime.now(), null, size, file));
+        addLine(to, notice("Waiting for " + to + " to accept " + name + "..."));
+        connection.sendFile(to, file, e -> Platform.runLater(
+                () -> addLine(to, notice("Couldn't send " + name + ": " + e.getMessage()))));
+    }
+
+    private void receiveOffer(FileOffer offer) {
+        contacts.add(offer.sender());
+        online.add(offer.sender());
+        addLine(offer.sender(), new ChatLine(Kind.FILE_OFFER, offer.sender(), offer.fileName(),
+                LocalTime.now(), offer, offer.length(), null));
+        refreshContacts();
+        refreshChatHeader();
+
+        PauseTransition expire = new PauseTransition(OFFER_TIMEOUT);
+        expire.setOnFinished(e -> {
+            if (!offerStatus.containsKey(offer.id())) {
+                setOfferStatus(offer, "Expired");
+            }
+        });
+        expire.play();
+    }
+
+    private void chooseWhereToSave(FileOffer offer) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Save file from " + offer.sender());
+        chooser.setInitialFileName(offer.fileName());
+        File downloads = new File(System.getProperty("user.home"), "Downloads");
+        if (downloads.isDirectory()) {
+            chooser.setInitialDirectory(downloads);
+        }
+        File target = chooser.showSaveDialog(stage);
+        if (target != null) {
+            acceptOffer(offer, target.toPath());
+        }
+    }
+
+    void acceptOffer(FileOffer offer, Path saveTo) {
+        if (offerStatus.containsKey(offer.id())) {
+            return;
+        }
+        connection.accept(offer, saveTo);
+        setOfferStatus(offer, "Receiving...");
+    }
+
+    private void declineOffer(FileOffer offer) {
+        connection.decline(offer);
+        setOfferStatus(offer, "Declined");
+    }
+
+    private void fileReceived(FileOffer offer, Path savedTo, boolean verified) {
+        if (verified) {
+            receivedFiles.put(offer.id(), savedTo);
+            setOfferStatus(offer, "Saved to " + savedTo);
+        } else {
+            setOfferStatus(offer, savedTo == null ? "Not saved" : "Transfer failed, file was not saved");
+        }
+    }
+
+    private void setOfferStatus(FileOffer offer, String status) {
+        offerStatus.put(offer.id(), status);
+        if (offer.sender().equals(selected)) {
+            showConversation();
+        }
     }
 
     private void addLine(String contact, ChatLine line) {
         history.computeIfAbsent(contact, k -> new ArrayList<>()).add(line);
         if (contact.equals(selected)) {
             messages.getChildren().add(render(line));
-        } else if (!line.notice()) {
+        } else if (line.kind() != Kind.NOTICE) {
             unread.merge(contact, 1, Integer::sum);
+            refreshContacts();
         }
     }
 
@@ -276,22 +434,132 @@ public class MessengerWindow {
     }
 
     private Node render(ChatLine line) {
-        if (line.notice()) {
-            HBox box = new HBox(tw(new Label(line.text()), "notice"));
-            box.setAlignment(Pos.CENTER);
-            return box;
-        }
-        boolean mine = me.equals(line.from());
-        Label text = tw(new Label(line.text()), mine ? "bubble-out" : "bubble-in");
-        text.setWrapText(true);
-        text.setMaxWidth(420);
-        Label time = tw(new Label(TIME.format(line.time())), "text-xs text-gray-400");
+        return switch (line.kind()) {
+            case NOTICE -> {
+                Label text = tw(new Label(line.text()), "notice");
+                text.setWrapText(true);
+                text.setMaxWidth(480);
+                HBox box = new HBox(text);
+                box.setAlignment(Pos.CENTER);
+                yield box;
+            }
+            case TEXT -> {
+                boolean mine = me.equals(line.from());
+                Label text = tw(new Label(line.text()), mine ? "bubble-out" : "bubble-in");
+                text.setWrapText(true);
+                text.setMaxWidth(420);
+                yield withTime(text, line, mine);
+            }
+            case FILE_SENT -> {
+                Node preview = preview(line, line.path());
+                if (preview != null) {
+                    Label caption = tw(new Label(line.text() + " · " + formatSize(line.size())),
+                            "text-xs text-gray-500");
+                    VBox media = new VBox(4, preview, caption);
+                    media.setAlignment(Pos.CENTER_RIGHT);
+                    yield withTime(media, line, true);
+                }
+                Label name = tw(new Label(line.text()), "text-sm font-semibold text-white");
+                Label size = tw(new Label(formatSize(line.size())), "text-xs text-blue-100");
+                HBox bubble = tw(new HBox(10, iconBox(DOCUMENT, "file-icon-out", "icon icon-white"),
+                        new VBox(2, name, size)), "bubble-out");
+                bubble.setAlignment(Pos.CENTER_LEFT);
+                bubble.setMaxWidth(420);
+                yield withTime(bubble, line, true);
+            }
+            case FILE_OFFER -> withTime(offerCard(line), line, false);
+        };
+    }
 
-        VBox bubble = new VBox(3, text, time);
-        bubble.setAlignment(mine ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
-        HBox row = new HBox(bubble);
+    private Node offerCard(ChatLine line) {
+        FileOffer offer = line.offer();
+        Label title = tw(new Label(offer.fileName()), "text-sm font-semibold text-gray-900");
+        Label detail = tw(new Label(formatSize(offer.length()) + " from " + offer.sender()), "text-xs text-gray-500");
+        HBox top = new HBox(10, iconBox(typeIcon(offer.fileName()), "file-icon", "icon icon-blue"),
+                new VBox(2, title, detail));
+        top.setAlignment(Pos.CENTER_LEFT);
+
+        Node bottom;
+        String status = offerStatus.get(offer.id());
+        if (status == null) {
+            Button accept = tw(new Button("Accept"), "btn btn-sm");
+            Button decline = tw(new Button("Decline"), "btn btn-sm btn-secondary");
+            accept.setOnAction(e -> chooseWhereToSave(offer));
+            decline.setOnAction(e -> declineOffer(offer));
+            bottom = new HBox(8, accept, decline);
+        } else {
+            Label label = tw(new Label(status), "text-xs text-gray-500");
+            label.setWrapText(true);
+            bottom = label;
+        }
+
+        VBox card = tw(new VBox(10, top), "offer-card");
+        Node preview = preview(line, receivedFiles.get(offer.id()));
+        if (preview != null) {
+            card.getChildren().add(preview);
+        }
+        card.getChildren().add(bottom);
+        card.setMaxWidth(360);
+        return card;
+    }
+
+    private Node withTime(Node content, ChatLine line, boolean mine) {
+        Label time = tw(new Label(TIME.format(line.time())), "text-xs text-gray-400");
+        VBox stack = new VBox(3, content, time);
+        stack.setAlignment(mine ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
+        HBox row = new HBox(stack);
         row.setAlignment(mine ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
         return row;
+    }
+
+    private ChatLine notice(String text) {
+        return new ChatLine(Kind.NOTICE, null, text, LocalTime.now(), null, 0, null);
+    }
+
+    private Node preview(ChatLine line, Path file) {
+        if (file == null) {
+            return null;
+        }
+        Node node = previews.get(line);
+        if (node == null) {
+            node = MediaPreview.create(file, stage);
+            if (node != null) {
+                previews.put(line, node);
+            }
+        }
+        return node;
+    }
+
+    private static String typeIcon(String fileName) {
+        return switch (MediaPreview.typeOf(fileName)) {
+            case IMAGE -> MediaPreview.PHOTO_ICON;
+            case AUDIO -> MediaPreview.MUSIC_ICON;
+            case OTHER -> DOCUMENT;
+        };
+    }
+
+    private static Node iconBox(String path, String boxClass, String iconClasses) {
+        return tw(new StackPane(icon(path, iconClasses)), boxClass);
+    }
+
+    private static SVGPath icon(String path, String classes) {
+        SVGPath icon = tw(new SVGPath(), classes);
+        icon.setContent(path);
+        icon.setScaleX(0.85);
+        icon.setScaleY(0.85);
+        return icon;
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        double kb = bytes / 1024.0;
+        if (kb < 1024) {
+            return String.format("%.1f KB", kb);
+        }
+        double mb = kb / 1024.0;
+        return mb < 1024 ? String.format("%.1f MB", mb) : String.format("%.2f GB", mb / 1024.0);
     }
 
     private static Region dot(boolean isOnline) {
